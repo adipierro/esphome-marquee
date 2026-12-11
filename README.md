@@ -56,3 +56,84 @@ The cursor uses actual glyph advances and bearings, including overhangs. Fonts w
 Scrolling advances by `pixels_per_frame` pixels each time `draw()` is called after the first call. This setting defaults to 1; with a steady `update_interval: 40ms`, that is about 25 pixels per second. Use a larger value to move more pixels per draw. A late or missed update slows the scroll instead of skipping ahead, and no progress occurs while the page is inactive. Each call counts as a frame, so call `draw()` once per display update. Buffer swaps are not synchronized to the panel's DMA refresh; irregular display updates can still affect the timing of visible movement.
 
 Call `set_pixels_per_frame(pixels)` to change the step at runtime without restarting the message; zero pauses it. The YAML setting accepts values from 1 to 65535. `set_text()` and `reset()` retain the selected step. The former `set_speed()` API has been removed; adjust `pixels_per_frame` and the display's `update_interval` instead.
+
+## Animated clock and dashboard
+
+The optional `display_motion` external component adds a per-digit `HH:MM:SS` clock and a dashboard-to-marquee transition. See [examples/animated-dashboard.yaml](examples/animated-dashboard.yaml) for a complete example. Add `display_motion` to the same external component source as `marquee`:
+
+```yaml
+external_components:
+  - source: github://adipierro/esphome-marquee@main
+    components: [marquee, display_motion]
+
+display_motion:
+  clocks:
+    - id: animated_clock
+      duration: 250ms
+  dashboards:
+    - id: dashboard_motion
+      duration: 400ms
+
+marquee:
+  id: scroll_text
+  on_finished:
+    - lambda: id(dashboard_motion).finish_message();
+```
+
+The clock accepts exactly eight ASCII characters in `HH:MM:SS` form. Supply it on every frame; unchanged strings do not restart the animation. The first value appears immediately. Subsequent changes roll only the changed digits upwards. If a value changes before the previous roll completes, the old target is treated as the starting value for the new roll, which can cause a visible jump. Call `reset()` when time becomes invalid or a different page interrupts the clock; the next valid value appears immediately. Its fixed-width digit cells are measured using the font's glyph advances and horizontal bearings. Include digits and `:` in the font's configured glyphs, and allow room for the resulting width; it may be wider than ordinary `strftime()` text in a proportional font.
+
+```cpp
+auto now = id(sntp_time).now();
+if (now.is_valid()) {
+  char text[9];
+  snprintf(text, sizeof(text), "%02d:%02d:%02d", now.hour, now.minute, now.second);
+  id(animated_clock).set_text(text);
+  id(animated_clock).draw(it, 1, 0, id(medium), Color(127, 0, 0));
+} else {
+  id(animated_clock).reset();
+  it.print(1, 0, id(medium), "Time not set!");
+}
+```
+
+For a message, call `begin_message()` before replacing the marquee text. It returns false while another message or transition is active; this example ignores the new message rather than interrupting the current one:
+
+```cpp
+if (id(dashboard_motion).begin_message())
+  id(scroll_text).set_text("Hello!", id(message_font));
+```
+
+Keep the clock and shared header in one dashboard page, and draw the status row and marquee in that same page. Call `update()` once at the start of each frame. Use `show_status()` and `status_offset(distance)` to draw the outgoing/incoming items inside a clipping rectangle; call the existing marquee's `draw()` only when `show_marquee()` is true. The example shows the complete sequence and progress bar. The marquee begins only after the status row has moved out, and its existing deferred `on_finished` starts the return. Choose a clipping rectangle and travel distance large enough for your font and layout; for a bottom-aligned row, apply the offset to each y coordinate and clip to the bottom-row area. Drawing order still determines which content appears on top.
+
+For example, with a 32-pixel display and a bottom row occupying y=20 through y=31, the relevant part of your dashboard page can look like this (adjust the clip for your actual font):
+
+```cpp
+id(dashboard_motion).update();
+// Draw the clock, date, power and CO2 here on every frame.
+if (id(dashboard_motion).show_status()) {
+  const int dy = id(dashboard_motion).status_offset(13);
+  it.start_clipping(0, 20, it.get_width(), 32);
+  it.printf(1, 33 + dy, id(tiny), Color(127, 0, 0), COLOR_OFF,
+            display::TextAlign::BOTTOM_LEFT, "Hacker Embassy is %s",
+            id(space_open).state ? "OPEN!" : "closed.");
+  it.printf(256, 33 + dy, id(tiny), Color(127, 0, 0), COLOR_OFF,
+            display::TextAlign::BOTTOM_RIGHT, "Inside: %2i", int(id(people_inside).state));
+  // Draw the WC status here with the same dy.
+  it.end_clipping();
+}
+if (id(dashboard_motion).show_marquee()) {
+  id(scroll_text).draw(it, 5, COLOR_ON);
+  const int width = static_cast<int>(it.get_width() * id(scroll_text).progress());
+  if (width > 0)
+    it.filled_rectangle(0, it.get_height() - 1, width, 1, Color(128, 0, 0));
+}
+```
+
+The transition uses elapsed milliseconds and completes on the next dashboard frame after its duration. If an OTA or other page takes over, cancel the sequence and pending marquee notification before switching pages, for example:
+
+```cpp
+id(dashboard_motion).cancel();
+id(scroll_text).reset();
+id(animated_clock).reset();
+```
+
+This drops the interrupted message. Time elapsed while another page is visible is otherwise not paused, so use the cancellation sequence for page interruptions. These helpers draw into the display object supplied by the driver and do not allocate, clear, copy, or swap a framebuffer. Keep the display driver's double-buffer configuration enabled: whether frames are drawn into a back buffer and swapped without tearing depends on that driver and its settings. This component cannot add double buffering to a driver that lacks it. With auto-clear enabled, the active page must redraw all visible content each update. Verify the chosen driver presents a completed back buffer rather than exposing its cleared drawing buffer.

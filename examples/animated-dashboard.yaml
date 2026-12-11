@@ -1,0 +1,93 @@
+# Adapt the display and Wi-Fi settings to your hardware. Buffering is provided
+# by the display driver; this SSD1306 example does not promise double buffering.
+esphome:
+  name: animated-dashboard
+
+esp32:
+  board: esp32dev
+  framework:
+    type: esp-idf
+
+logger:
+wifi:
+  ssid: !secret wifi_ssid
+  password: !secret wifi_password
+
+time:
+  - platform: sntp
+    id: clock_time
+
+font:
+  - file: "gfonts://Roboto Condensed"
+    id: clock_font
+    size: 12
+  - file: "gfonts://Roboto Condensed"
+    id: status_font
+    size: 10
+
+external_components:
+  - source: github://adipierro/esphome-marquee@main
+    components: [marquee, display_motion]
+
+display_motion:
+  clocks:
+    - id: animated_clock
+      duration: 250ms
+  dashboards:
+    - id: dashboard_motion
+      duration: 400ms
+
+marquee:
+  id: scroll_text
+  pixels_per_frame: 1
+  on_finished:
+    - lambda: id(dashboard_motion).finish_message();
+
+# Replace this timer with your message-received automation. Busy requests are
+# ignored; no active message is overwritten.
+interval:
+  - interval: 30s
+    then:
+      - lambda: |-
+          if (id(dashboard_motion).begin_message()) {
+            id(scroll_text).set_text("Hello from the marquee!", id(status_font));
+          }
+
+i2c:
+  sda: GPIO21
+  scl: GPIO22
+
+display:
+  - platform: ssd1306_i2c
+    model: "SSD1306 128x64"
+    id: matrix
+    update_interval: 40ms
+    pages:
+      - id: dashboard
+        lambda: |-
+          id(dashboard_motion).update();
+          auto now = id(clock_time).now();
+          if (now.is_valid()) {
+            char text[9];
+            snprintf(text, sizeof(text), "%02d:%02d:%02d", now.hour, now.minute, now.second);
+            id(animated_clock).set_text(text);
+            id(animated_clock).draw(it, 0, 0, id(clock_font), COLOR_ON);
+          } else {
+            id(animated_clock).reset();
+            it.print(0, 0, id(status_font), "Time not set");
+          }
+
+          // The entire lower region moves together and is clipped to its box.
+          if (id(dashboard_motion).show_status()) {
+            int dy = id(dashboard_motion).status_offset(20);
+            it.start_clipping(0, 20, it.get_width(), 40);
+            it.print(0, 20 + dy, id(status_font), "Space open");
+            it.print(0, 30 + dy, id(status_font), "People: 3");
+            it.end_clipping();
+          }
+          if (id(dashboard_motion).show_marquee()) {
+            id(scroll_text).draw(it, 24, COLOR_ON);
+            int width = static_cast<int>(it.get_width() * id(scroll_text).progress());
+            if (width > 0)
+              it.filled_rectangle(0, it.get_height() - 1, width, 1, COLOR_ON);
+          }
