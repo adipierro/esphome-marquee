@@ -1,0 +1,81 @@
+# Configuration fragment for a 256x32 display. Merge these sections into the
+# existing configuration; sensor, font, time, Wi-Fi and display definitions are
+# supplied by that configuration. Keep the display driver's double buffering.
+display_motion:
+  clocks:
+    - id: animated_clock
+      duration: 250ms
+  dashboards:
+    - id: dashboard_motion
+      duration: 400ms
+  texts:
+    - id: power_motion
+      duration: 250ms
+    - id: co2_motion
+      duration: 250ms
+    - id: space_motion
+      duration: 250ms
+    - id: inside_motion
+      duration: 250ms
+    - id: wc_motion
+      duration: 250ms
+
+# Add this callback to your existing marquee configuration, keeping your
+# pixels_per_frame and any unrelated completion actions.
+marquee:
+  id: scroll_text
+  pixels_per_frame: 1
+  on_finished:
+    - lambda: id(dashboard_motion).finish_message();
+
+# Put this page under your existing display's pages:, replacing dashboard and
+# scroll. Keep update_interval: 25ms on the display itself.
+pages:
+  - id: dashboard
+    lambda: |-
+      id(dashboard_motion).update();
+      auto now = id(sntp_time).now();
+      if (now.is_valid()) {
+        char clock_text[9];
+        snprintf(clock_text, sizeof(clock_text), "%02d:%02d:%02d", now.hour, now.minute, now.second);
+        id(animated_clock).set_text(clock_text);
+        id(animated_clock).draw(it, 1, 0, id(medium), Color(127, 0, 0));
+        it.strftime(64, 0, id(medium), Color(127, 0, 0), display::TextAlign::TOP_LEFT, "%Y-%m-%d", now);
+      } else {
+        id(animated_clock).reset();
+        it.print(1, 0, id(medium), Color(127, 0, 0), display::TextAlign::TOP_LEFT, "Time not set!");
+      }
+
+      // Supply each value every frame; only actual text changes start a slide.
+      char power_text[32];
+      char co2_text[32];
+      char inside_text[32];
+      snprintf(power_text, sizeof(power_text), "Power: %4i W", int(id(power_watts).state));
+      snprintf(co2_text, sizeof(co2_text), "CO2: %4i", int(id(co2_ppm).state));
+      snprintf(inside_text, sizeof(inside_text), "Inside: %2i", int(id(people_inside).state));
+      id(power_motion).set_text(power_text);
+      id(co2_motion).set_text(co2_text);
+      id(space_motion).set_text(id(space_open).state ? "Hacker Embassy is OPEN!" : "Hacker Embassy is closed.");
+      id(inside_motion).set_text(inside_text);
+      id(wc_motion).set_text(id(wc2_occupied).state ? "WC2 occupied" :
+                             !id(wc2_online).state ? "WC2 offline" : "");
+
+      id(power_motion).draw(it, 204, 0, id(tiny), Color(127, 0, 0), display::TextAlign::TOP_RIGHT);
+      id(co2_motion).draw(it, 256, 0, id(tiny), Color(127, 0, 0), display::TextAlign::TOP_RIGHT);
+
+      if (id(dashboard_motion).show_status()) {
+        const int dy = id(dashboard_motion).status_offset(17);
+        const int y = 33 - id(tiny)->get_height() + dy;
+        it.start_clipping(0, 16, 256, 32);
+        id(space_motion).draw(it, 1, y, id(tiny), Color(127, 0, 0), display::TextAlign::TOP_LEFT);
+        id(wc_motion).draw(it, 143, y, id(tiny), Color(127, 0, 0), display::TextAlign::TOP_CENTER);
+        id(inside_motion).draw(it, 256, y, id(tiny), Color(127, 0, 0), display::TextAlign::TOP_RIGHT);
+        it.end_clipping();
+      }
+
+      if (id(dashboard_motion).show_marquee()) {
+        id(scroll_text).draw(it, 5, COLOR_ON);
+        const int width = static_cast<int>(it.get_width() * id(scroll_text).progress());
+        if (width > 0)
+          it.filled_rectangle(0, it.get_height() - 1, width, 1, Color(128, 0, 0));
+      }

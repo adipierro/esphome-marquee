@@ -16,21 +16,30 @@ inline uint32_t now_ms = 0;
 inline uint32_t millis() { return now_ms; }
 class Component {};
 struct Color { Color(int, int, int) {} };
+namespace font { class Font; }
 namespace display {
+enum class TextAlign { TOP_LEFT, TOP_CENTER, TOP_RIGHT };
 class Display {
  public:
   struct Clip { int left, top, right, bottom; };
   std::vector<Clip> clips;
+  std::vector<Clip> stack;
+  struct TextDraw { std::string text; int y; Clip clip; };
+  std::vector<TextDraw> texts;
   int depth = 0;
-  void start_clipping(int x, int y, int r, int b) { clips.push_back({x, y, r, b}); ++depth; }
-  void end_clipping() { --depth; }
+  int get_width() { return 128; }
+  void start_clipping(int x, int y, int r, int b) { clips.push_back({x, y, r, b}); stack.push_back({x,y,r,b}); ++depth; }
+  void end_clipping() { --depth; stack.pop_back(); }
+  void print(int, int y, font::Font *, Color, TextAlign, const char *s, Color) {
+    texts.push_back({s, y, stack.empty() ? Clip{0,0,128,64} : stack.back()});
+  }
 };
 }
 namespace font {
 struct Glyph { int advance, offset_x, width; };
 class Font {
  public:
-  struct Draw { char c; int x, y; };
+  struct Draw { char c; int x, y; display::Display::Clip clip; };
   std::vector<Glyph> glyphs{{4, 0, 4}};
   std::vector<Draw> draws;
   const std::vector<Glyph> &get_glyphs() const { return glyphs; }
@@ -39,7 +48,7 @@ class Font {
     return c == ':' ? &colon : c == '8' ? &wide : &glyphs[0];
   }
   int get_height() { return 10; }
-  void print(int x, int y, display::Display *, Color, const char *s, Color) { draws.push_back({*s,x,y}); }
+  void print(int x, int y, display::Display *d, Color, const char *s, Color) { draws.push_back({*s,x,y,d->stack.back()}); }
 };
 }
 }
@@ -62,10 +71,12 @@ int main() {
   now_ms = 225; clock.set_text("12:35:00"); draw();
   assert(font.draws.size() == 11); // Three changed cells, two glyphs each.
   assert(font.draws[4].y == -3 && font.draws[5].y == 7); // Halfway through roll.
+  assert(font.draws[4].clip.bottom == font.draws[5].clip.top); // No overlap.
   now_ms = 350; draw(); assert(font.draws.size() == 8);
   clock.set_text("12:35:01"); now_ms = 400;
   clock.set_text("12:35:02"); draw();
-  assert(font.draws.size() == 9 && font.draws[7].c == '1' && font.draws[8].c == '2');
+  assert(font.draws.size() == 8 && font.draws[7].c == '1'); // Start has no incoming pixels.
+  now_ms = 525; draw(); assert(font.draws.size() == 9 && font.draws[8].c == '2');
   clock.reset(); clock.set_text("23:00:00"); draw(); assert(font.draws.size() == 8);
   now_ms = UINT32_MAX - 100; clock.set_text("23:00:01");
   now_ms = 24; draw(); assert(font.draws.size() == 9); // rollover, 125 ms
@@ -81,6 +92,21 @@ int main() {
   assert(scene.state() == DashboardTransition::State::DASHBOARD);
   scene.set_duration(0); assert(scene.begin_message()); scene.update(); assert(scene.show_marquee());
   scene.finish_message(); scene.update(); assert(scene.show_status());
+
+  Text text; text.set_duration(200); now_ms = 1000;
+  text.set_text("OPEN"); text.draw(display, 0, 20, &font, color);
+  assert(display.texts.back().text == "OPEN");
+  text.set_text("closed"); now_ms = 1100; text.set_text("closed");
+  display.texts.clear(); text.draw(display, 0, 20, &font, color);
+  assert(display.texts.size() == 2 && display.texts[0].text == "OPEN" && display.texts[1].text == "closed");
+  assert(display.texts[0].clip.bottom == display.texts[1].clip.top);
+  now_ms = 1200; text.set_text(""); now_ms = 1300; display.texts.clear();
+  text.draw(display, 0, 20, &font, color); assert(display.texts.size() == 1 && display.texts[0].text == "closed");
+  now_ms = 1400; display.texts.clear(); text.draw(display, 0, 20, &font, color); assert(display.texts.empty());
+  text.set_text("WC2 occupied"); now_ms = 1500; text.draw(display, 0, 20, &font, color);
+  assert(display.texts.size() == 1 && display.texts[0].text == "WC2 occupied");
+  text.reset(); text.set_text("fresh"); display.texts.clear(); text.draw(display, 0, 20, &font, color);
+  assert(display.texts.size() == 1 && display.texts[0].text == "fresh");
 }
 '''
 

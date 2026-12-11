@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cstdint>
 #include <cstring>
+#include <string>
 
 #include "esphome/components/display/display.h"
 #include "esphome/components/font/font.h"
@@ -70,8 +71,17 @@ class Clock : public Component {
       const int width = (i == 2 || i == 5) ? colon_width_ : digit_width_;
       display.start_clipping(cell_x, y, cell_x + width, y + height);
       if (animating_ && previous_[i] != current_[i]) {
+        // Keep the two line boxes disjoint, even when a glyph extends beyond
+        // the font's nominal height. Otherwise their strokes can overlap.
+        const int split = y + height - offset;
+        display.start_clipping(cell_x, y, cell_x + width, split);
         draw_character_(display, font, previous_[i], cell_x, y - offset, width, foreground, background);
-        draw_character_(display, font, current_[i], cell_x, y + height - offset, width, foreground, background);
+        display.end_clipping();
+        if (split < y + height) {
+          display.start_clipping(cell_x, split, cell_x + width, y + height);
+          draw_character_(display, font, current_[i], cell_x, y + height - offset, width, foreground, background);
+          display.end_clipping();
+        }
       } else {
         draw_character_(display, font, current_[i], cell_x, y, width, foreground, background);
       }
@@ -106,6 +116,68 @@ class Clock : public Component {
   uint32_t started_at_{0};
   int digit_width_{1};
   int colon_width_{1};
+  bool initialized_{false};
+  bool animating_{false};
+};
+
+// Whole-string slide for independently changing status values. Empty text is
+// a valid target and animates an item out; the first value appears immediately.
+class Text : public Component {
+ public:
+  void set_duration(uint32_t duration) { duration_ = duration; }
+  void reset() { initialized_ = false; animating_ = false; }
+  void set_text(const char *text) {
+    if (text == nullptr)
+      text = "";
+    if (!initialized_) {
+      current_ = text;
+      previous_.clear();
+      initialized_ = true;
+      animating_ = false;
+    } else if (current_ != text) {
+      previous_ = current_;
+      current_ = text;
+      started_at_ = millis();
+      animating_ = duration_ != 0;
+    }
+  }
+
+  // x is the anchor specified by align; y is the top of the font line box.
+  // The caller may apply a narrower outer clipping rectangle if needed.
+  void draw(display::Display &display, int x, int y, font::Font *font, Color foreground,
+            display::TextAlign align = display::TextAlign::TOP_LEFT, Color background = Color(0, 0, 0)) {
+    if (!initialized_ || font == nullptr || font->get_height() <= 0)
+      return;
+    const int height = font->get_height();
+    const uint32_t elapsed = millis() - started_at_;
+    if (animating_ && elapsed >= duration_) {
+      animating_ = false;
+      previous_.clear();
+    }
+    if (!animating_) {
+      if (!current_.empty())
+        display.print(x, y, font, foreground, align, current_.c_str(), background);
+      return;
+    }
+    const int offset = static_cast<int>((static_cast<uint64_t>(elapsed) * height) / duration_);
+    const int split = y + height - offset;
+    if (!previous_.empty() && split > y) {
+      display.start_clipping(0, y, display.get_width(), split);
+      display.print(x, y - offset, font, foreground, align, previous_.c_str(), background);
+      display.end_clipping();
+    }
+    if (!current_.empty() && split < y + height) {
+      display.start_clipping(0, split, display.get_width(), y + height);
+      display.print(x, split, font, foreground, align, current_.c_str(), background);
+      display.end_clipping();
+    }
+  }
+
+ private:
+  std::string current_;
+  std::string previous_;
+  uint32_t duration_{250};
+  uint32_t started_at_{0};
   bool initialized_{false};
   bool animating_{false};
 };
