@@ -84,6 +84,43 @@ The clock accepts exactly eight ASCII characters in `HH:MM:SS` form. Supply it o
 
 For independently changing labels, add entries under `display_motion: texts:` and call `set_text()` and `draw()` on each frame. Values slide up when their text changes; setting the text to an empty string slides it away, and changing an empty string to a nonempty value slides it in. The first value appears immediately. If another change arrives mid-transition, the prior target becomes the outgoing value, so a visible jump is possible. Each text keeps two strings, which may allocate when the value changes; repeated identical values do not restart the transition. [examples/hacker-embassy-dashboard.yaml](examples/hacker-embassy-dashboard.yaml) adapts the 256×32 dashboard with independently animated space, occupancy, WC, power, and CO2 values. The `draw()` y coordinate is the top of the font line box, with `TOP_LEFT`, `TOP_CENTER`, or `TOP_RIGHT` alignment. Nest the calls in a clipping rectangle when moving a group. Call each text's `reset()` as well when returning from an interrupting page if the next value should appear immediately.
 
+For integer sensor readings, `display_motion: numbers:` keeps the label and suffix still and rolls only the changed digit cells. Define each widget once:
+
+```yaml
+display_motion:
+  numbers:
+    - id: power_motion
+      label: "Power: "
+      suffix: " W"
+      digits: 4
+      duration: 250ms
+```
+
+Then draw it once per frame with its right edge at x=204:
+
+```cpp
+id(power_motion).draw(it, 204, 0, id(tiny), Color(127, 0, 0), id(power_watts).state);
+```
+
+Values are truncated toward zero, as with an integer cast. Non-finite values and numbers that do not fit the configured 1–11 character cells, including a minus sign, display dashes. Increase `digits` for a larger range; the reserved width can change the layout and must fit the display. Use a font containing digits, minus, labels, and suffix glyphs. The first value appears immediately, and later updates that arrive during a roll begin from the previous target. Numeric cells use fixed widths so unchanged digits do not shift with proportional fonts. Sensor updates are sampled when the widget is drawn; reset it when returning from an interrupting page if you want the first value to appear immediately.
+
+To highlight an item, declare a pulse and use its color in the item's existing `draw()` call:
+
+```yaml
+display_motion:
+  highlights:
+    - id: wc_highlight
+      period: 2s
+      min_brightness: 35%
+```
+
+```cpp
+auto wc_color = id(wc_highlight).color(Color(127, 0, 0), id(wc2_occupied).state);
+id(wc_motion).draw(it, 143, y, id(tiny), wc_color, display::TextAlign::TOP_CENTER);
+```
+
+The boolean can be a sensor, global or any C++ condition; `false` immediately returns the original color. When enabled, the color starts at full intensity, dims linearly to the configured minimum at half the period, then brightens again. The supplied color is the maximum, not an increase to panel brightness. The pulse scales red, green, blue and white channels, so it does not require another framebuffer or change global panel brightness. Its appearance depends on the display's color depth and the font's antialiasing; on a monochrome display a gradual pulse may appear as a blink or not be visible. Use separate highlight IDs for independent enable conditions. When applied to a number's `draw()`, its label, digits and suffix pulse together. A highlight runs while the item is redrawn and returns to its base color when called with `false`.
+
 ```cpp
 auto now = id(sntp_time).now();
 if (now.is_valid()) {

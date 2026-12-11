@@ -8,16 +8,28 @@ display_motion:
   dashboards:
     - id: dashboard_motion
       duration: 400ms
+  highlights:
+    - id: wc_highlight
+      period: 2s
+      min_brightness: 35%
   texts:
-    - id: power_motion
-      duration: 250ms
-    - id: co2_motion
-      duration: 250ms
     - id: space_motion
       duration: 250ms
-    - id: inside_motion
-      duration: 250ms
     - id: wc_motion
+      duration: 250ms
+  numbers:
+    - id: power_motion
+      label: "Power: "
+      suffix: " W"
+      digits: 4
+      duration: 250ms
+    - id: co2_motion
+      label: "CO2: "
+      digits: 4
+      duration: 250ms
+    - id: inside_motion
+      label: "Inside: "
+      digits: 2
       duration: 250ms
 
 # Add this callback to your existing marquee configuration, keeping your
@@ -46,30 +58,25 @@ pages:
         it.print(1, 0, id(medium), Color(127, 0, 0), display::TextAlign::TOP_LEFT, "Time not set!");
       }
 
-      // Supply each value every frame; only actual text changes start a slide.
-      char power_text[32];
-      char co2_text[32];
-      char inside_text[32];
-      snprintf(power_text, sizeof(power_text), "Power: %4i W", int(id(power_watts).state));
-      snprintf(co2_text, sizeof(co2_text), "CO2: %4i", int(id(co2_ppm).state));
-      snprintf(inside_text, sizeof(inside_text), "Inside: %2i", int(id(people_inside).state));
-      id(power_motion).set_text(power_text);
-      id(co2_motion).set_text(co2_text);
-      id(space_motion).set_text(id(space_open).state ? "Hacker Embassy is OPEN!" : "Hacker Embassy is closed.");
-      id(inside_motion).set_text(inside_text);
+      // Labels and units stay fixed; only changed numeric cells roll.
+      id(power_motion).draw(it, 204, 0, id(tiny), Color(127, 0, 0), id(power_watts).state);
+      id(co2_motion).draw(it, 256, 0, id(tiny), Color(127, 0, 0), id(co2_ppm).state);
+      id(space_motion).set_text(id(space_open).state ? "OPEN!" : "closed.");
       id(wc_motion).set_text(id(wc2_occupied).state ? "WC2 occupied" :
                              !id(wc2_online).state ? "WC2 offline" : "");
-
-      id(power_motion).draw(it, 204, 0, id(tiny), Color(127, 0, 0), display::TextAlign::TOP_RIGHT);
-      id(co2_motion).draw(it, 256, 0, id(tiny), Color(127, 0, 0), display::TextAlign::TOP_RIGHT);
 
       if (id(dashboard_motion).show_status()) {
         const int dy = id(dashboard_motion).status_offset(17);
         const int y = 33 - id(tiny)->get_height() + dy;
         it.start_clipping(0, 16, 256, 32);
-        id(space_motion).draw(it, 1, y, id(tiny), Color(127, 0, 0), display::TextAlign::TOP_LEFT);
-        id(wc_motion).draw(it, 143, y, id(tiny), Color(127, 0, 0), display::TextAlign::TOP_CENTER);
-        id(inside_motion).draw(it, 256, y, id(tiny), Color(127, 0, 0), display::TextAlign::TOP_RIGHT);
+        const char *space_label = "Hacker Embassy is ";
+        int label_width, x_offset, baseline, height;
+        id(tiny)->measure(space_label, &label_width, &x_offset, &baseline, &height);
+        it.print(1, y, id(tiny), Color(127, 0, 0), space_label);
+        id(space_motion).draw(it, 1 + label_width + x_offset, y, id(tiny), Color(127, 0, 0));
+        auto wc_color = id(wc_highlight).color(Color(127, 0, 0), id(wc2_occupied).state);
+        id(wc_motion).draw(it, 143, y, id(tiny), wc_color, display::TextAlign::TOP_CENTER);
+        id(inside_motion).draw(it, 256, y, id(tiny), Color(127, 0, 0), id(people_inside).state);
         it.end_clipping();
       }
 

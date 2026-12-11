@@ -32,10 +32,10 @@ external_components:
 display_motion:
   clocks:
     - id: animated_clock
-      duration: 250ms
+      duration: 500ms
   dashboards:
     - id: dashboard_motion
-      duration: 400ms
+      duration: 500ms
 
 marquee:
   id: scroll_text

@@ -15,7 +15,10 @@ namespace esphome {
 inline uint32_t now_ms = 0;
 inline uint32_t millis() { return now_ms; }
 class Component {};
-struct Color { Color(int, int, int) {} };
+struct Color {
+  int r, g, b, w;
+  Color(int red, int green, int blue, int white = 0) : r(red), g(green), b(blue), w(white) {}
+};
 namespace font { class Font; }
 namespace display {
 enum class TextAlign { TOP_LEFT, TOP_CENTER, TOP_RIGHT };
@@ -24,14 +27,14 @@ class Display {
   struct Clip { int left, top, right, bottom; };
   std::vector<Clip> clips;
   std::vector<Clip> stack;
-  struct TextDraw { std::string text; int y; Clip clip; };
+  struct TextDraw { std::string text; int x, y; Clip clip; };
   std::vector<TextDraw> texts;
   int depth = 0;
   int get_width() { return 128; }
   void start_clipping(int x, int y, int r, int b) { clips.push_back({x, y, r, b}); stack.push_back({x,y,r,b}); ++depth; }
   void end_clipping() { --depth; stack.pop_back(); }
-  void print(int, int y, font::Font *, Color, TextAlign, const char *s, Color) {
-    texts.push_back({s, y, stack.empty() ? Clip{0,0,128,64} : stack.back()});
+  void print(int x, int y, font::Font *, Color, TextAlign, const char *s, Color) {
+    texts.push_back({s, x, y, stack.empty() ? Clip{0,0,128,64} : stack.back()});
   }
 };
 }
@@ -48,6 +51,9 @@ class Font {
     return c == ':' ? &colon : c == '8' ? &wide : &glyphs[0];
   }
   int get_height() { return 10; }
+  void measure(const char *s, int *width, int *offset, int *baseline, int *height) {
+    *width = std::string(s).size() * 4; *offset = 0; *baseline = 8; *height = 10;
+  }
   void print(int x, int y, display::Display *d, Color, const char *s, Color) { draws.push_back({*s,x,y,d->stack.back()}); }
 };
 }
@@ -60,6 +66,20 @@ TEST = r'''
 using namespace esphome;
 using namespace esphome::display_motion;
 int main() {
+  Highlight highlight;
+  highlight.set_period(2000); highlight.set_min_brightness(0.25f);
+  Color base(200, 100, 40, 80);
+  now_ms = 100;
+  auto c = highlight.color(base, true); assert(c.r == 200 && c.g == 100 && c.b == 40 && c.w == 80);
+  now_ms = 1100; c = highlight.color(base, true); assert(c.r == 50 && c.g == 25 && c.b == 10 && c.w == 20);
+  now_ms = 1600; c = highlight.color(base, true); assert(c.r == 125 && c.g == 63);
+  c = highlight.color(base, false); assert(c.r == 200 && c.w == 80);
+  now_ms = 1700; c = highlight.color(base, true); assert(c.r == 200); // Re-enabling starts bright.
+  highlight.color(base, false);
+  now_ms = UINT32_MAX - 499; highlight.color(base, true);
+  now_ms = 500; c = highlight.color(base, true); assert(c.r == 50); // Timer rollover.
+  highlight.set_period(0); c = highlight.color(base, true); assert(c.r == 200);
+
   Clock clock; display::Display display; font::Font font;
   Color color(1,1,1);
   auto draw = [&] { font.draws.clear(); display.clips.clear(); clock.draw(display, 1, 2, &font, color); assert(display.depth == 0); };
@@ -107,6 +127,28 @@ int main() {
   assert(display.texts.size() == 1 && display.texts[0].text == "WC2 occupied");
   text.reset(); text.set_text("fresh"); display.texts.clear(); text.draw(display, 0, 20, &font, color);
   assert(display.texts.size() == 1 && display.texts[0].text == "fresh");
+
+  Number number; number.set_digits(4); number.set_duration(200);
+  number.set_label("Power: "); number.set_suffix(" W"); now_ms = 2000;
+  font.draws.clear(); display.texts.clear(); number.draw(display, 100, 0, &font, color, 1234);
+  assert(font.draws.size() == 4 && display.texts.size() == 2);
+  const int label_x = display.texts[1].x;
+  now_ms = 2100; number.set_value(1235); now_ms = 2200;
+  font.draws.clear(); display.texts.clear(); number.draw(display, 100, 0, &font, color, 1235);
+  assert(font.draws.size() == 5 && font.draws[3].c == '4' && font.draws[4].c == '5');
+  assert(display.texts.size() == 2 && display.texts[1].x == label_x);
+  now_ms = 2300; number.set_value(9999); now_ms = 2400;
+  font.draws.clear(); number.draw(display, 100, 0, &font, color, 9999);
+  assert(font.draws.size() >= 4); // Multiple cells can change together.
+  now_ms = 2600; number.set_value(10000); now_ms = 2800;
+  font.draws.clear(); number.draw(display, 100, 0, &font, color, 10000);
+  assert(font.draws.size() == 4 && font.draws[0].c == '-'); // Overflow.
+  number.reset(); font.draws.clear(); number.draw(display, 100, 0, &font, color, NAN);
+  assert(font.draws.size() == 4 && font.draws[0].c == '-');
+  number.reset(); now_ms = 3000; number.set_value(99); now_ms = 3100; number.set_value(100);
+  now_ms = 3200; font.draws.clear(); number.draw(display, 100, 0, &font, color, 100);
+  assert(font.draws.size() == 5 && font.draws[0].c == '1' && font.draws[1].c == '9');
+  assert(font.draws[1].clip.bottom == font.draws[2].clip.top);
 }
 '''
 
